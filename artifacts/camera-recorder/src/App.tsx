@@ -12,7 +12,47 @@ import {
   Router as WouterRouter,
 } from 'wouter';
 
+
 const queryClient = new QueryClient();
+
+type SavedRecording = { id: number; blob: Blob; mimeType: string; createdAt: number; duration: number };
+const DB_NAME = 'kiroku-recordings';
+const DB_STORE = 'recordings';
+const MAX_RECORDINGS = 50;
+function openRecordingDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(DB_STORE)) request.result.createObjectStore(DB_STORE, { keyPath: 'id', autoIncrement: true });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+async function getSavedRecordings(): Promise<SavedRecording[]> {
+  const db = await openRecordingDb();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(DB_STORE, 'readonly').objectStore(DB_STORE).getAll();
+    request.onsuccess = () => { db.close(); resolve((request.result as SavedRecording[]).sort((a,b) => b.createdAt-a.createdAt)); };
+    request.onerror = () => { db.close(); reject(request.error); };
+  });
+}
+async function saveRecording(blob: Blob, mimeType: string, duration: number): Promise<void> {
+  const db = await openRecordingDb();
+  await new Promise<void>((resolve,reject) => {
+    const tx=db.transaction(DB_STORE,'readwrite'), store=tx.objectStore(DB_STORE), all=store.getAll();
+    all.onsuccess=()=>{ const records=(all.result as SavedRecording[]).sort((a,b)=>a.createdAt-b.createdAt); for(const old of records.slice(0,Math.max(0,records.length-MAX_RECORDINGS+1)))store.delete(old.id); store.add({blob,mimeType,duration,createdAt:Date.now()}); };
+    tx.oncomplete=()=>resolve(); tx.onerror=()=>reject(tx.error); tx.onabort=()=>reject(tx.error);
+  });
+  db.close();
+}
+async function deleteSavedRecording(id:number):Promise<void>{
+  const db=await openRecordingDb();
+  await new Promise<void>((resolve,reject)=>{const tx=db.transaction(DB_STORE,'readwrite');tx.objectStore(DB_STORE).delete(id);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});
+  db.close();
+}
+function fileExtension(mimeType:string):string { return mimeType.includes('quicktime')?'mov':mimeType.includes('mp4')?'mp4':'webm'; }
+
 
 function Home() {
   const [status, setStatus] = useState<'idle' | 'requesting' | 'live' | 'recording' | 'review' | 'error' | 'unsupported'>('idle');
@@ -20,6 +60,9 @@ function Home() {
   const [elapsed, setElapsed] = useState(0);
   const [videoUrl, setVideoUrl] = useState('');
   const [videoType, setVideoType] = useState('');
+  const [formatChoice, setFormatChoice] = useState<'mp4'|'mov'>('mp4');
+  const [savedRecordings, setSavedRecordings] = useState<SavedRecording[]>([]);
+  const [libraryError, setLibraryError] = useState('');
   const [cameraCount, setCameraCount] = useState(0);
   const [facing, setFacing] = useState<'user' | 'environment'>('user');
   const liveVideoRef = useRef<HTMLVideoElement>(null);
@@ -101,6 +144,12 @@ function Home() {
     if (playbackRef.current && videoUrl) playbackRef.current.load();
   }, [videoUrl]);
 
+  const refreshLibrary = useCallback(async () => {
+    try { setSavedRecordings(await getSavedRecordings()); setLibraryError(''); }
+    catch { setLibraryError('このブラウザでは録画ライブラリを利用できません。'); }
+  }, []);
+  useEffect(() => { void refreshLibrary(); }, [refreshLibrary]);
+
   useEffect(() => () => {
     stopTracks();
     if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
@@ -115,8 +164,15 @@ function Home() {
       setErrorMessage('このブラウザは録画に対応していません。最新のChrome、Safari、Firefoxのいずれかをお試しください。');
       return;
     }
-    const supportedTypes = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
-    const mimeType = supportedTypes.find((type) => MediaRecorder.isTypeSupported(type)) ?? '';
+    const requestedTypes = formatChoice === 'mov' ? ['video/quicktime'] : ['video/mp4'];
+    const mimeType = requestedTypes.find((type) => MediaRecorder.isTypeSupported(type)) ?? '';
+    if (!mimeType) {
+      setErrorMessage(formatChoice === 'mov'
+        ? 'このブラウザはMOV形式の直接録画に対応していません。MP4を選んでください。'
+        : 'このブラウザはMP4形式の直接録画に対応していません。別のブラウザでお試しください。');
+      setStatus('error');
+      return;
+    }
     try {
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       chunksRef.current = [];
@@ -133,7 +189,7 @@ function Home() {
       };
       recorder.onstop = () => {
         setElapsed(Math.floor((Date.now() - startedAtRef.current) / 1000));
-        const type = recorder.mimeType || mimeType || 'video/webm';
+        const type = recorder.mimeType || mimeType;
         const recording = new Blob(chunksRef.current, { type });
         if (recording.size > 0) {
           if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
@@ -141,6 +197,9 @@ function Home() {
           setVideoUrl(objectUrlRef.current);
           setVideoType(type);
           setStatus('review');
+          void saveRecording(recording, type, Math.floor((Date.now() - startedAtRef.current) / 1000))
+            .then(refreshLibrary)
+            .catch(() => setLibraryError('録画をWeb内に保存できませんでした。端末の空き容量を確認してください。'));
         } else {
           setErrorMessage('動画を保存できませんでした。もう一度録画してください。');
           setStatus('error');
@@ -175,7 +234,7 @@ function Home() {
 
   const downloadRecording = () => {
     if (!videoUrl) return;
-    const extension = videoType.includes('mp4') ? 'mp4' : 'webm';
+    const extension = fileExtension(videoType);
     const link = document.createElement('a');
     link.href = videoUrl;
     link.download = `kiroku-${new Date().toISOString().slice(0, 10)}.${extension}`;
@@ -184,6 +243,15 @@ function Home() {
     link.remove();
   };
 
+  const downloadSaved = (record:SavedRecording) => {
+    const url=URL.createObjectURL(record.blob), link=document.createElement('a');
+    link.href=url; link.download=`kiroku-${new Date(record.createdAt).toISOString().replace(/[:.]/g,'-')}.${fileExtension(record.mimeType)}`;
+    document.body.appendChild(link); link.click(); link.remove(); window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+  };
+  const removeSaved = async (id:number) => {
+    try { await deleteSavedRecording(id); await refreshLibrary(); }
+    catch { setLibraryError('録画を削除できませんでした。'); }
+  };
   const isLive = status === 'live' || status === 'recording';
   const isRecording = status === 'recording';
   const isReview = status === 'review';
@@ -277,9 +345,17 @@ function Home() {
                 </button>
               )}
               {status === 'live' && (
-                <button className="btn btn-primary" type="button" onClick={startRecording} data-testid="button-start-recording">
-                  <span className="status-dot recording" />録画をはじめる
-                </button>
+                <>
+                  <label className="format-choice">保存形式
+                    <select value={formatChoice} onChange={(event) => setFormatChoice(event.target.value as 'mp4'|'mov')}>
+                      <option value="mp4">MP4</option>
+                      <option value="mov">MOV（対応ブラウザのみ）</option>
+                    </select>
+                  </label>
+                  <button className="btn btn-primary" type="button" onClick={startRecording} data-testid="button-start-recording">
+                    <span className="status-dot recording" />録画をはじめる
+                  </button>
+                </>
               )}
               {isRecording && (
                 <button className="btn btn-stop" type="button" onClick={stopRecording} data-testid="button-stop-recording">
@@ -308,6 +384,22 @@ function Home() {
           </div>
         </section>
 
+        <section className="library-section" aria-label="保存した録画">
+          <div className="library-heading"><div><span className="eyebrow">YOUR RECORDINGS</span><h2>保存した録画</h2></div><span className="library-count">{savedRecordings.length} / {MAX_RECORDINGS} 件</span></div>
+          <p className="library-note">録画はこの端末のブラウザ内に保存されます。他の端末とは同期されません。最大50件まで保存し、上限を超えると古い録画から自動で整理します。</p>
+          {libraryError && <p className="library-error" role="alert">{libraryError}</p>}
+          {savedRecordings.length===0 ? <p className="library-empty">まだ保存された録画はありません。録画を終了すると、ここに自動保存されます。</p> : (
+            <div className="recording-list">{savedRecordings.map(record=>(
+              <article className="recording-item" key={record.id}>
+                <div><strong>{new Date(record.createdAt).toLocaleString('ja-JP')}</strong><span>{fileExtension(record.mimeType).toUpperCase()} ・ {formatTime(record.duration)}</span></div>
+                <div className="recording-actions">
+                  <button type="button" className="subtle-link" onClick={()=>downloadSaved(record)}>ダウンロード</button>
+                  <button type="button" className="subtle-link delete-link" onClick={()=>void removeSaved(record.id)}>削除</button>
+                </div>
+              </article>
+            ))}</div>
+          )}
+        </section>
         <section className="below-grid" aria-label="安心してお使いいただくために">
           <article className="info-card">
             <span className="info-icon"><LockKeyhole aria-hidden="true" /></span>
