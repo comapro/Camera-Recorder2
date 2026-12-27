@@ -69,6 +69,7 @@ function Home() {
   const [quality, setQuality] = useState<'480p'|'720p'|'1080p'|'4k'>('1080p');
   const [qualityMessage, setQualityMessage] = useState('');
   const drawFrameRef = useRef<number | null>(null);
+  const frameCancelRef = useRef<(() => void) | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const zoomRef = useRef(1);
   zoomRef.current = zoom;
@@ -114,7 +115,7 @@ function Home() {
         ...(preferred ? { deviceId: { exact: preferred.deviceId } } : { facingMode: { ideal: nextFacing } }),
         width: { ideal: dimensions.width },
         height: { ideal: dimensions.height },
-        frameRate: { ideal: 30, max: 30 }
+        frameRate: { ideal: 60 }
       };
       const stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: true });
       streamRef.current = stream;
@@ -201,6 +202,10 @@ function Home() {
       canvasRef.current = canvas;
       const context = canvas.getContext('2d');
       if (sourceVideo && context && typeof canvas.captureStream === 'function') {
+        const videoWithFrameCallback = sourceVideo as HTMLVideoElement & {
+          requestVideoFrameCallback?: (callback: (now: number, metadata: unknown) => void) => number;
+          cancelVideoFrameCallback?: (handle: number) => void;
+        };
         const draw = () => {
           if (sourceVideo.videoWidth && sourceVideo.videoHeight) {
             const currentZoom = zoomRef.current;
@@ -213,10 +218,24 @@ function Home() {
             context.drawImage(sourceVideo, sx, sy, sourceW, sourceH, 0, 0, canvas.width, canvas.height);
             context.restore();
           }
-          drawFrameRef.current = requestAnimationFrame(draw);
+          if (videoWithFrameCallback.requestVideoFrameCallback) {
+            drawFrameRef.current = videoWithFrameCallback.requestVideoFrameCallback(draw);
+          } else {
+            drawFrameRef.current = requestAnimationFrame(draw);
+          }
         };
-        drawFrameRef.current = requestAnimationFrame(draw);
-        const canvasStream = canvas.captureStream(30);
+        if (videoWithFrameCallback.requestVideoFrameCallback) {
+          drawFrameRef.current = videoWithFrameCallback.requestVideoFrameCallback(draw);
+          frameCancelRef.current = () => {
+            if (drawFrameRef.current !== null) videoWithFrameCallback.cancelVideoFrameCallback?.(drawFrameRef.current);
+          };
+        } else {
+          drawFrameRef.current = requestAnimationFrame(draw);
+          frameCancelRef.current = () => {
+            if (drawFrameRef.current !== null) cancelAnimationFrame(drawFrameRef.current);
+          };
+        }
+        const canvasStream = canvas.captureStream(60);
         cameraStream.getAudioTracks().forEach(track => canvasStream.addTrack(track));
         recordingStream = canvasStream;
       } else {
@@ -231,14 +250,16 @@ function Home() {
         if (event.data.size > 0) chunksRef.current.push(event.data);
       };
       recorder.onerror = () => {
-        if (drawFrameRef.current !== null) cancelAnimationFrame(drawFrameRef.current);
+        frameCancelRef.current?.();
+        frameCancelRef.current = null;
         drawFrameRef.current = null;
         setErrorMessage('録画中に問題が発生しました。カメラを確認して、もう一度お試しください。');
         stopTracks();
         setStatus('error');
       };
       recorder.onstop = () => {
-        if (drawFrameRef.current !== null) cancelAnimationFrame(drawFrameRef.current);
+        frameCancelRef.current?.();
+        frameCancelRef.current = null;
         drawFrameRef.current = null;
         setElapsed(Math.floor((Date.now() - startedAtRef.current) / 1000));
         const type = recorder.mimeType || mimeType;
@@ -400,9 +421,12 @@ function Home() {
             {isLive && (
               <div className="camera-tools" aria-label="ズーム調整">
                 <span>ズーム {zoom.toFixed(1)}×</span>
-                <button type="button" onClick={() => setZoom(value => Math.max(1, Math.round((value - 0.25) * 100) / 100))} disabled={zoom <= 1} aria-label="ズームアウト">−</button>
-                <input aria-label="ズーム倍率" type="range" min="1" max="3" step="0.25" value={zoom} onChange={event => setZoom(Number(event.target.value))} />
-                <button type="button" onClick={() => setZoom(value => Math.min(3, Math.round((value + 0.25) * 100) / 100))} disabled={zoom >= 3} aria-label="ズームイン">＋</button>
+                <button type="button" onClick={() => setZoom(value => Math.max(1, Math.round((value - 0.1) * 10) / 10))} disabled={zoom <= 1} aria-label="ズームアウト">−</button>
+                <input aria-label="ズーム倍率" type="range" min="1" max="10" step="0.1" value={zoom} onChange={event => setZoom(Number(event.target.value))} />
+                <button type="button" onClick={() => setZoom(value => Math.min(10, Math.round((value + 0.1) * 10) / 10))} disabled={zoom >= 10} aria-label="ズームイン">＋</button>
+                <div className="zoom-presets" aria-label="ズーム倍率プリセット">
+                  {[1,1.5,2,3,5,10].map(value => <button key={value} type="button" className={zoom === value ? 'active' : ''} onClick={() => setZoom(value)}>{value}×</button>)}
+                </div>
               </div>
             )}
             {isLive && cameraCount > 1 && (
