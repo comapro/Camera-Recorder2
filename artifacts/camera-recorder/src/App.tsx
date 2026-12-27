@@ -119,6 +119,10 @@ function Home() {
       };
       const stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: true });
       streamRef.current = stream;
+      const actualFps = stream.getVideoTracks()[0]?.getSettings().frameRate;
+      setQualityMessage(actualFps && actualFps < 55
+        ? `カメラ側の上限は約${Math.round(actualFps)}fpsです。端末が対応する範囲で録画します。`
+        : '60fpsを目標に撮影します（端末・ブラウザの性能により変動します）。');
       setFacing(nextFacing);
       setStatus('live');
       const freshDevices = await navigator.mediaDevices
