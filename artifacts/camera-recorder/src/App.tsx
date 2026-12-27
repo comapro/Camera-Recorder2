@@ -54,14 +54,21 @@ async function deleteSavedRecording(id:number):Promise<void>{
 function fileExtension(mimeType:string):string { return mimeType.includes('quicktime')?'mov':mimeType.includes('mp4')?'mp4':'webm'; }
 
 function outputDimensions(quality: '480p'|'720p'|'1080p'|'4k', sourceWidth?: number, sourceHeight?: number) {
-  const base = quality === '480p' ? { width: 854, height: 480 }
-    : quality === '720p' ? { width: 1280, height: 720 }
-    : quality === '1080p' ? { width: 1920, height: 1080 }
-    : { width: 3840, height: 2160 };
-  // Keep the recording orientation aligned with the camera sensor.
-  return sourceWidth && sourceHeight && sourceHeight > sourceWidth
-    ? { width: base.height, height: base.width }
-    : base;
+  const longEdge = quality === '480p' ? 854
+    : quality === '720p' ? 1280
+    : quality === '1080p' ? 1920
+    : 3840;
+  // Match the camera's real aspect ratio so portrait, landscape and 4:3
+  // sources are never stretched into a fixed 16:9 canvas.
+  const aspect = sourceWidth && sourceHeight ? sourceWidth / sourceHeight : 16 / 9;
+  if (aspect >= 1) {
+    const width = longEdge - (longEdge % 2);
+    const height = Math.max(2, Math.round((width / aspect) / 2) * 2);
+    return { width, height };
+  }
+  const height = longEdge - (longEdge % 2);
+  const width = Math.max(2, Math.round((height * aspect) / 2) * 2);
+  return { width, height };
 }
 
 
@@ -305,6 +312,8 @@ function Home() {
   };
 
   const changeQuality = async (next: '480p'|'720p'|'1080p'|'4k') => {
+    // Resolution is fixed once recording starts.
+    if (status !== 'live') return;
     setQuality(next);
     setQualityMessage('');
     const track = streamRef.current?.getVideoTracks()[0];
@@ -474,13 +483,6 @@ function Home() {
                     <span className="status-dot recording" />録画をはじめる
                   </button>
                 </>
-              )}
-              {isRecording && (
-                <label className="format-choice recording-quality">画質
-                  <select value={quality} onChange={event => void changeQuality(event.target.value as '480p'|'720p'|'1080p'|'4k')}>
-                    <option value="480p">480p</option><option value="720p">720p</option><option value="1080p">1080p</option><option value="4k">4K</option>
-                  </select>
-                </label>
               )}
               {isRecording && (
                 <button className="btn btn-stop" type="button" onClick={stopRecording} data-testid="button-stop-recording">
