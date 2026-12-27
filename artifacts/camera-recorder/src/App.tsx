@@ -53,6 +53,17 @@ async function deleteSavedRecording(id:number):Promise<void>{
 }
 function fileExtension(mimeType:string):string { return mimeType.includes('quicktime')?'mov':mimeType.includes('mp4')?'mp4':'webm'; }
 
+function outputDimensions(quality: '480p'|'720p'|'1080p'|'4k', sourceWidth?: number, sourceHeight?: number) {
+  const base = quality === '480p' ? { width: 854, height: 480 }
+    : quality === '720p' ? { width: 1280, height: 720 }
+    : quality === '1080p' ? { width: 1920, height: 1080 }
+    : { width: 3840, height: 2160 };
+  // Keep the recording orientation aligned with the camera sensor.
+  return sourceWidth && sourceHeight && sourceHeight > sourceWidth
+    ? { width: base.height, height: base.width }
+    : base;
+}
+
 
 function Home() {
   const [status, setStatus] = useState<'idle' | 'requesting' | 'live' | 'recording' | 'review' | 'error' | 'unsupported'>('idle');
@@ -197,10 +208,7 @@ function Home() {
       const sourceVideo = liveVideoRef.current;
       let recordingStream = cameraStream;
       const canvas = document.createElement('canvas');
-      const dimensions = quality === '480p' ? { width: 854, height: 480 }
-        : quality === '720p' ? { width: 1280, height: 720 }
-        : quality === '1080p' ? { width: 1920, height: 1080 }
-        : { width: 3840, height: 2160 };
+      const dimensions = outputDimensions(quality, sourceVideo?.videoWidth, sourceVideo?.videoHeight);
       canvas.width = dimensions.width;
       canvas.height = dimensions.height;
       canvasRef.current = canvas;
@@ -301,10 +309,8 @@ function Home() {
     setQualityMessage('');
     const track = streamRef.current?.getVideoTracks()[0];
     if (!track) return;
-    const dimensions = next === '480p' ? { width: 854, height: 480 }
-      : next === '720p' ? { width: 1280, height: 720 }
-      : next === '1080p' ? { width: 1920, height: 1080 }
-      : { width: 3840, height: 2160 };
+    const sourceVideo = liveVideoRef.current;
+    const dimensions = outputDimensions(next, sourceVideo?.videoWidth, sourceVideo?.videoHeight);
     if (canvasRef.current) { canvasRef.current.width = dimensions.width; canvasRef.current.height = dimensions.height; }
     try {
       await track.applyConstraints({ width: { ideal: dimensions.width }, height: { ideal: dimensions.height } });
