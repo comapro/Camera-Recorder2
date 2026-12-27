@@ -65,6 +65,10 @@ function Home() {
   const [libraryError, setLibraryError] = useState('');
   const [cameraCount, setCameraCount] = useState(0);
   const [facing, setFacing] = useState<'user' | 'environment'>('user');
+  const [zoom, setZoom] = useState(1);
+  const [quality, setQuality] = useState<'480p'|'720p'|'1080p'|'4k'>('1080p');
+  const [qualityMessage, setQualityMessage] = useState('');
+  const drawFrameRef = useRef<number | null>(null);
   const liveVideoRef = useRef<HTMLVideoElement>(null);
   const playbackRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -86,6 +90,7 @@ function Home() {
       return;
     }
     stopTracks();
+    setZoom(1);
     setStatus('requesting');
     try {
       const devices = await navigator.mediaDevices
@@ -98,9 +103,16 @@ function Home() {
           ? /front|前面|user/i.test(device.label)
           : /back|rear|environment|背面/i.test(device.label))
         : undefined;
-      const videoConstraints: MediaTrackConstraints = preferred
-        ? { deviceId: { exact: preferred.deviceId } }
-        : { facingMode: { ideal: nextFacing }, width: { ideal: 1280 }, height: { ideal: 720 } };
+      const dimensions = quality === '480p' ? { width: 854, height: 480 }
+        : quality === '720p' ? { width: 1280, height: 720 }
+        : quality === '1080p' ? { width: 1920, height: 1080 }
+        : { width: 3840, height: 2160 };
+      const videoConstraints: MediaTrackConstraints = {
+        ...(preferred ? { deviceId: { exact: preferred.deviceId } } : { facingMode: { ideal: nextFacing } }),
+        width: { ideal: dimensions.width },
+        height: { ideal: dimensions.height },
+        frameRate: { ideal: 30, max: 30 }
+      };
       const stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: true });
       streamRef.current = stream;
       setFacing(nextFacing);
@@ -123,7 +135,7 @@ function Home() {
       }
       setStatus('error');
     }
-  }, [facing, stopTracks]);
+  }, [facing, stopTracks, quality]);
 
   useEffect(() => {
     if (liveVideoRef.current && streamRef.current) {
@@ -156,8 +168,8 @@ function Home() {
   }, [stopTracks]);
 
   const startRecording = () => {
-    const stream = streamRef.current;
-    if (!stream) return;
+    const cameraStream = streamRef.current;
+    if (!cameraStream) return;
     if (!window.MediaRecorder) {
       stopTracks();
       setStatus('unsupported');
@@ -174,7 +186,35 @@ function Home() {
       return;
     }
     try {
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      const sourceVideo = liveVideoRef.current;
+      let recordingStream = cameraStream;
+      const canvas = document.createElement('canvas');
+      const dimensions = quality === '480p' ? { width: 854, height: 480 }
+        : quality === '720p' ? { width: 1280, height: 720 }
+        : quality === '1080p' ? { width: 1920, height: 1080 }
+        : { width: 3840, height: 2160 };
+      canvas.width = dimensions.width;
+      canvas.height = dimensions.height;
+      const context = canvas.getContext('2d');
+      if (sourceVideo && context && typeof canvas.captureStream === 'function') {
+        const draw = () => {
+          if (sourceVideo.videoWidth && sourceVideo.videoHeight) {
+            const sourceW = sourceVideo.videoWidth / zoom;
+            const sourceH = sourceVideo.videoHeight / zoom;
+            const sx = (sourceVideo.videoWidth - sourceW) / 2;
+            const sy = (sourceVideo.videoHeight - sourceH) / 2;
+            context.drawImage(sourceVideo, sx, sy, sourceW, sourceH, 0, 0, canvas.width, canvas.height);
+          }
+          drawFrameRef.current = requestAnimationFrame(draw);
+        };
+        drawFrameRef.current = requestAnimationFrame(draw);
+        const canvasStream = canvas.captureStream(30);
+        cameraStream.getAudioTracks().forEach(track => canvasStream.addTrack(track));
+        recordingStream = canvasStream;
+      } else {
+        setQualityMessage('このブラウザでは録画映像へのズーム反映に制限があります。');
+      }
+      const recorder = new MediaRecorder(recordingStream, { mimeType });
       chunksRef.current = [];
       recorderRef.current = recorder;
       setElapsed(0);
@@ -183,11 +223,15 @@ function Home() {
         if (event.data.size > 0) chunksRef.current.push(event.data);
       };
       recorder.onerror = () => {
+        if (drawFrameRef.current !== null) cancelAnimationFrame(drawFrameRef.current);
+        drawFrameRef.current = null;
         setErrorMessage('録画中に問題が発生しました。カメラを確認して、もう一度お試しください。');
         stopTracks();
         setStatus('error');
       };
       recorder.onstop = () => {
+        if (drawFrameRef.current !== null) cancelAnimationFrame(drawFrameRef.current);
+        drawFrameRef.current = null;
         setElapsed(Math.floor((Date.now() - startedAtRef.current) / 1000));
         const type = recorder.mimeType || mimeType;
         const recording = new Blob(chunksRef.current, { type });
@@ -217,6 +261,24 @@ function Home() {
 
   const stopRecording = () => {
     if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
+  };
+
+  const changeQuality = async (next: '480p'|'720p'|'1080p'|'4k') => {
+    setQuality(next);
+    setQualityMessage('');
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track) return;
+    const dimensions = next === '480p' ? { width: 854, height: 480 }
+      : next === '720p' ? { width: 1280, height: 720 }
+      : next === '1080p' ? { width: 1920, height: 1080 }
+      : { width: 3840, height: 2160 };
+    try {
+      await track.applyConstraints({ width: { ideal: dimensions.width }, height: { ideal: dimensions.height } });
+      const actual = track.getSettings();
+      if (actual.width && actual.height && (actual.width < dimensions.width * 0.8 || actual.height < dimensions.height * 0.8)) {
+        setQualityMessage(`カメラの上限により、実際は ${actual.width}×${actual.height} で撮影します。`);
+      } else setQualityMessage(`撮影画質を ${next.toUpperCase()} に設定しました。`);
+    } catch { setQualityMessage('このカメラでは選択した画質に変更できませんでした。'); }
   };
 
   const recordAgain = () => {
@@ -291,7 +353,7 @@ function Home() {
               muted
               playsInline
               aria-label="カメラのライブ映像"
-              style={{ display: isLive ? 'block' : 'none' }}
+              style={{ display: isLive ? 'block' : 'none', transform: `${facing === 'user' ? 'scaleX(-1) ' : ''}scale(${zoom})` }}
               data-testid="video-live-preview"
             />
             {isReview && videoUrl && (
@@ -326,6 +388,14 @@ function Home() {
                 )}
               </div>
             )}
+            {isLive && (
+              <div className="camera-tools" aria-label="ズーム調整">
+                <span>ズーム {zoom.toFixed(1)}×</span>
+                <button type="button" onClick={() => setZoom(value => Math.max(1, Math.round((value - 0.25) * 100) / 100))} disabled={zoom <= 1} aria-label="ズームアウト">−</button>
+                <input aria-label="ズーム倍率" type="range" min="1" max="3" step="0.25" value={zoom} onChange={event => setZoom(Number(event.target.value))} />
+                <button type="button" onClick={() => setZoom(value => Math.min(3, Math.round((value + 0.25) * 100) / 100))} disabled={zoom >= 3} aria-label="ズームイン">＋</button>
+              </div>
+            )}
             {isLive && cameraCount > 1 && (
               <button className="camera-switch" type="button" onClick={switchCamera} disabled={!canSwitch} aria-label="前面カメラと背面カメラを切り替える" title="カメラを切り替え" data-testid="button-switch-camera">
                 <FlipHorizontal2 size={19} />
@@ -346,6 +416,11 @@ function Home() {
               )}
               {status === 'live' && (
                 <>
+                  <label className="format-choice">撮影画質
+                    <select value={quality} onChange={event => void changeQuality(event.target.value as '480p'|'720p'|'1080p'|'4k')}>
+                      <option value="480p">480p（軽量）</option><option value="720p">720p（標準）</option><option value="1080p">1080p（高画質）</option><option value="4k">4K（対応カメラのみ）</option>
+                    </select>
+                  </label>
                   <label className="format-choice">保存形式
                     <select value={formatChoice} onChange={(event) => setFormatChoice(event.target.value as 'mp4'|'mov')}>
                       <option value="mp4">MP4</option>
@@ -356,6 +431,13 @@ function Home() {
                     <span className="status-dot recording" />録画をはじめる
                   </button>
                 </>
+              )}
+              {isRecording && (
+                <label className="format-choice recording-quality">画質
+                  <select value={quality} onChange={event => void changeQuality(event.target.value as '480p'|'720p'|'1080p'|'4k')}>
+                    <option value="480p">480p</option><option value="720p">720p</option><option value="1080p">1080p</option><option value="4k">4K</option>
+                  </select>
+                </label>
               )}
               {isRecording && (
                 <button className="btn btn-stop" type="button" onClick={stopRecording} data-testid="button-stop-recording">
@@ -373,6 +455,7 @@ function Home() {
                 </>
               )}
             </div>
+            {qualityMessage && <p className="quality-message" role="status">{qualityMessage}</p>}
             <div className="controls-right">
               {isLive && !isRecording && (
                 <button className="subtle-link" type="button" onClick={() => { stopTracks(); setStatus('idle'); }} data-testid="button-close-camera">
