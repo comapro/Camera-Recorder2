@@ -24,12 +24,12 @@ jobs:
           unzip -q Camera-Recorder-1.zip -d /tmp/camera-recorder
           test -d /tmp/camera-recorder/Camera-Recorder-1
           rsync -a --exclude='.git/' /tmp/camera-recorder/Camera-Recorder-1/ ./
-          rm -rf .git
-          git init
           git add -A
+          if git diff --cached --quiet; then
+            echo "No extracted changes to commit."
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Extract Camera Recorder source files"
-          git branch -M main
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          git push --force origin main
+          git push origin HEAD:main
