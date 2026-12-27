@@ -69,6 +69,9 @@ function Home() {
   const [quality, setQuality] = useState<'480p'|'720p'|'1080p'|'4k'>('1080p');
   const [qualityMessage, setQualityMessage] = useState('');
   const drawFrameRef = useRef<number | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const zoomRef = useRef(1);
+  zoomRef.current = zoom;
   const liveVideoRef = useRef<HTMLVideoElement>(null);
   const playbackRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -195,15 +198,20 @@ function Home() {
         : { width: 3840, height: 2160 };
       canvas.width = dimensions.width;
       canvas.height = dimensions.height;
+      canvasRef.current = canvas;
       const context = canvas.getContext('2d');
       if (sourceVideo && context && typeof canvas.captureStream === 'function') {
         const draw = () => {
           if (sourceVideo.videoWidth && sourceVideo.videoHeight) {
-            const sourceW = sourceVideo.videoWidth / zoom;
-            const sourceH = sourceVideo.videoHeight / zoom;
+            const currentZoom = zoomRef.current;
+            const sourceW = sourceVideo.videoWidth / currentZoom;
+            const sourceH = sourceVideo.videoHeight / currentZoom;
             const sx = (sourceVideo.videoWidth - sourceW) / 2;
             const sy = (sourceVideo.videoHeight - sourceH) / 2;
+            context.save();
+            if (facing === 'user') { context.translate(canvas.width, 0); context.scale(-1, 1); }
             context.drawImage(sourceVideo, sx, sy, sourceW, sourceH, 0, 0, canvas.width, canvas.height);
+            context.restore();
           }
           drawFrameRef.current = requestAnimationFrame(draw);
         };
@@ -272,6 +280,7 @@ function Home() {
       : next === '720p' ? { width: 1280, height: 720 }
       : next === '1080p' ? { width: 1920, height: 1080 }
       : { width: 3840, height: 2160 };
+    if (canvasRef.current) { canvasRef.current.width = dimensions.width; canvasRef.current.height = dimensions.height; }
     try {
       await track.applyConstraints({ width: { ideal: dimensions.width }, height: { ideal: dimensions.height } });
       const actual = track.getSettings();
