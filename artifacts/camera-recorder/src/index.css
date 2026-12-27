@@ -662,3 +662,58 @@ button:focus-visible, a:focus-visible { outline: 3px solid #c9755c; outline-offs
   .camera-tools input[type="range"] { width:92px; }
   .quality-message { font-size:10px; }
 }
+
+
+/* Portrait-first mobile recording layout */
+.zoom-presets {
+  display:flex; align-items:center; gap:4px; overflow-x:auto; max-width:min(46vw,310px);
+  scrollbar-width:none;
+}
+.zoom-presets::-webkit-scrollbar { display:none; }
+.camera-tools .zoom-presets button {
+  width:auto; min-width:31px; height:27px; padding:0 7px; border-radius:999px;
+  font-size:10px; background:rgba(255,255,255,.09);
+}
+.camera-tools .zoom-presets button.active {
+  color:#294c3d; background:#fff; border-color:#fff; font-weight:700;
+}
+@media (max-width:760px) {
+  .recorder-page { padding-left:12px; padding-right:12px; }
+  .topbar { height:60px; }
+  .main-shell { padding-top:18px; }
+  .intro { margin-bottom:16px; }
+  .intro h1 { font-size:clamp(25px,7vw,32px); }
+  .intro p { max-width:32em; margin-inline:auto; }
+  .camera-area {
+    aspect-ratio:9 / 14; min-height:390px; max-height:72dvh;
+    height:auto;
+  }
+  .camera-tools {
+    left:9px; right:9px; bottom:10px; transform:none; width:auto;
+    justify-content:center; flex-wrap:wrap; gap:6px; padding:7px 8px;
+    border-radius:15px; white-space:normal;
+  }
+  .camera-tools > span { min-width:56px; text-align:center; }
+  .camera-tools input[type="range"] { width:clamp(70px,23vw,115px); }
+  .zoom-presets { max-width:100%; width:100%; justify-content:center; }
+  .camera-tools .zoom-presets button { min-width:35px; }
+  .camera-switch { right:12px; bottom:104px; }
+  .controls { padding:13px 12px 15px; }
+  .actions { flex-wrap:wrap; }
+  .format-choice { justify-content:center; flex-wrap:wrap; }
+  .format-choice select { min-height:40px; }
+}
+@media (max-width:390px) {
+  .camera-area { aspect-ratio:9 / 15; min-height:370px; }
+  .camera-tools { left:7px; right:7px; gap:5px; }
+  .camera-tools input[type="range"] { width:76px; }
+  .camera-tools .zoom-presets button { min-width:32px; padding-inline:5px; }
+  .booth-head { padding:12px; }
+  .booth-label { font-size:11px; gap:6px; }
+}
+@media (orientation:landscape) and (max-width:900px) {
+  .camera-area { aspect-ratio:16 / 9; min-height:230px; max-height:68dvh; }
+  .camera-tools { left:12px; right:auto; width:min(56%,460px); flex-wrap:nowrap; }
+  .zoom-presets { width:auto; max-width:34vw; }
+  .camera-switch { bottom:14px; }
+}
