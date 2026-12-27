@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/camera-recorder/"
+title = "カメラ録画"
+description = "ブラウザでカメラ映像を確認し、録画・再生・動画ファイルの保存ができるシンプルなカメラ録画サイト。録画は端末内で処理します。"
+version = "1.0.0"
+id = "artifacts/camera-recorder"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/camera-recorder/" ]
+localPort = 20417
+
+[services.development]
+run = "pnpm --filter @workspace/camera-recorder run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/camera-recorder", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/camera-recorder/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "20417"
+BASE_PATH = "/camera-recorder/"
